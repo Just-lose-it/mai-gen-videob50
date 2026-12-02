@@ -1,5 +1,7 @@
 """Regression tests for the optional Windows CUDA export path."""
 from pathlib import Path
+import os
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -28,9 +30,29 @@ class NativeFullExportTests(unittest.TestCase):
             with patch("utils.CudaExport.probe", return_value=streams):
                 scenes = prepare(job, root, root, (16, 16), 30, "ffprobe")
                 self.assertEqual([Path(s.audio).name for s in scenes], ["opening.mp3", "ending.mp3"])
+                submitted = []
+                prepare(job, root, root, (16, 16), 30, "ffprobe", audio_submit=submitted.append)
+                self.assertEqual([Path(s.audio).name for s in submitted[0]],
+                                 ["opening.mp3", "ending.mp3"])
                 del paths["ending_bgm"]
                 scenes = prepare(job, root, root, (16, 16), 30, "ffprobe")
                 self.assertEqual(scenes[0].audio, scenes[1].audio)
+
+    def test_capabilities_refresh_when_renderer_is_rebuilt(self):
+        from utils.CudaExport import _capabilities, capabilities
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "renderer.exe"
+            binary.write_bytes(b"first")
+            _capabilities.cache_clear()
+            with patch("utils.CudaExport.subprocess.run",
+                       return_value=subprocess.CompletedProcess([], 0, "wide_crop=1\n", "")) as run:
+                self.assertIn("wide_crop=1", capabilities(binary))
+                self.assertIn("wide_crop=1", capabilities(binary))
+                self.assertEqual(run.call_count, 1)
+                stat = binary.stat()
+                os.utime(binary, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+                self.assertIn("wide_crop=1", capabilities(binary))
+                self.assertEqual(run.call_count, 2)
 
     def test_dispatch_preserves_explicit_backend_and_cached_clips(self):
         from utils.VideoUtils import render_complete_full_video

@@ -5,6 +5,7 @@ struct Scene {
     int yp, uvp, w, h, left, top, width, height, full, bt709;
     float brightness;
     int stretch;
+    float crop_x, crop_y;
 };
 struct RGB { float r, g, b; };
 
@@ -36,6 +37,7 @@ __device__ RGB paint(const Scene &s, int x, int y, int stride) {
         sx = (x-s.left+.5f)*s.w/s.width-.5f;
         sy = (y-s.top+.5f)*s.h/s.height-.5f;
     }
+    sx += s.crop_x; sy += s.crop_y;
     float luma = sample(s.y,s.yp,s.w,s.h,sx,sy,1,0);
     int cw = (s.w+1)/2, ch = (s.h+1)/2;
     float u = sample(s.uv,s.uvp,cw,ch,(sx-.5f)*.5f,(sy-.5f)*.5f,2,0)-128.f;

@@ -5,6 +5,8 @@ import numpy as np
 import subprocess
 import traceback
 import shutil
+import hashlib
+import json
 from PIL import Image, ImageFilter
 from moviepy import VideoFileClip, ImageClip, TextClip, AudioFileClip, CompositeVideoClip, CompositeAudioClip, concatenate_videoclips
 from moviepy import vfx, afx
@@ -1025,8 +1027,61 @@ def render_complete_full_video(
                             progress=progress_callback, preset=nvenc_preset)
                         info = (f"NVIDIA 零拷贝导出完成（{nvenc_preset.upper()}），{stats['frames']} 帧，"
                                 f"总耗时 {stats['elapsed_s']:.2f} 秒（{stats['export_fps']:.1f} fps）")
-                        print(f"[Timer] {nvenc_preset.upper()} 图层准备 {stats['prepare_s']:.2f}s，"
+                        print(f"[Timer] {nvenc_preset.upper()} 图层准备 {stats['prepare_s']:.2f}s"
+                              f"（其中素材预处理 {stats.get('transcode_s', 0):.2f}s），"
                               f"视频 {stats['native_s']:.2f}s，音频、封装与校验 {stats['audio_mux_verify_s']:.2f}s")
+                        if stats.get('native_work'):
+                            native = stats['native_work']
+                            source_label = '等待预取帧' if native.get('pipeline') else '素材读取/解码'
+                            encode_label = '编码线程累计' if native.get('full_pipeline') else '编码与封装'
+                            print(f"[Timer] 原生视频细分：启动 {native['setup_s']:.2f}s，"
+                                  f"{source_label} {native['source_s']:.2f}s，"
+                                  f"输出帧获取 {native['surface_s']:.2f}s，"
+                                  f"CUDA 提交 {native['launch_s']:.2f}s，"
+                                  f"CUDA 等待 {native['sync_s']:.2f}s，"
+                                  f"{encode_label} {native['encode_s']:.2f}s，"
+                                  f"收尾 {native['flush_s']:.2f}s，其他 {native['other_s']:.2f}s")
+                            if 'send_s' in native:
+                                print(f"[Timer] 编码细分：提交 {native['send_s']:.2f}s，"
+                                      f"取包 {native['receive_s']:.2f}s，"
+                                      f"MP4 写入 {native['mux_s']:.2f}s")
+                            if 'open_s' in native:
+                                print(f"[Timer] 素材细分：打开片段与上传图层 {native['open_s']:.2f}s，"
+                                      f"逐帧取帧 {native['sample_s']:.2f}s")
+                            if native.get('pipeline'):
+                                print(f"[Timer] 解码预取：工作线程 {native['producer_s']:.2f}s，"
+                                      f"队列满等待 {native['producer_wait_s']:.2f}s")
+                            if native.get('full_pipeline'):
+                                print(f"[Timer] 编码队列：合成线程等待 {native['encode_queue_wait_s']:.2f}s；"
+                                      "解码、合成、编码线程耗时可重叠")
+                            if 'decode_receive_s' in native:
+                                print(f"[Timer] 解码细分：读包 {native['read_s']:.2f}s，"
+                                      f"提交 {native['decode_send_s']:.2f}s，"
+                                      f"接收 {native['decode_receive_s']:.2f}s，"
+                                      f"寻址 {native['seek_s']:.2f}s，"
+                                      f"解码帧 {int(native['decoded_frames'])}")
+                        if 'audio_scan_s' in stats:
+                            print(f"[Timer] 音量扫描 {stats['audio_scan_s']:.2f}s，"
+                                  f"混音封装 {stats['audio_mux_s']:.2f}s")
+                            if 'audio_work' in stats:
+                                audio = stats['audio_work']
+                                print(f"[Timer] 音频细分：无损混音 {audio['mix_s']:.2f}s，"
+                                      f"响度测量 {audio['measure_s']:.2f}s，"
+                                      f"AAC 编码 {audio['encode_s']:.2f}s")
+                        if 'preprocessing_work' in stats:
+                            work = stats['preprocessing_work']
+                            layer = stats['layer_work']
+                            print(f"[Timer] 准备细分：静态图层 {stats['static_layers_s']:.2f}s，"
+                                  f"素材预处理 {stats['transcode_s']:.2f}s，"
+                                  f"计划与检查 {stats['plan_s']:.2f}s；"
+                                  f"静态任务累计：背景 {layer['background_s']:.2f}s，"
+                                  f"成绩卡 {layer['card_s']:.2f}s，文字 {layer['text_s']:.2f}s，"
+                                  f"RGBA 写入 {layer['write_s']:.2f}s，源探测 {layer['probe_s']:.2f}s；"
+                                  f"预处理任务累计：源探测 {work['probe_s']:.2f}s，"
+                                  f"圆心检测 {work['center_s']:.2f}s，"
+                                  f"转码 {work['encode_s']:.2f}s，"
+                                  f"成品探测 {work['verify_s']:.2f}s，"
+                                  f"GPU 直通转码 {work['gpu_count']} 段")
                         print(f"[GPU] {info}")
                         return {"status": "success", "info": info}
                     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
