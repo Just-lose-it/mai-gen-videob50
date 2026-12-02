@@ -86,17 +86,17 @@ def _get_bootcdn_source():
                 # 尝试简化code point中的变体选择符后重试
                 if '-fe0f' in codepoint:
                     base_codepoint = codepoint.replace('-fe0f', '')
-                    response = requests.get(f'{self.BASE_URL}{base_codepoint}.png')
-                    if response.status_code == 200:
-                        _logger.warning(f"Fetched emoji '{emoji}({codepoint})' with base code: {base_codepoint}")
-                        data = response.content
-                        _emoji_cache[emoji] = data
-                        return BytesIO(data)
-                    else:
-                        # 记录失败，避免反复尝试
-                        _failed_emojis.add(emoji)
-                        _logger.warning(f"Failed to fetch emoji '{emoji}({codepoint})' again with base code: {base_codepoint}")
-                    return None
+                    try:
+                        response = requests.get(f'{self.BASE_URL}{base_codepoint}.png', timeout=10)
+                        if response.status_code == 200:
+                            _logger.warning(f"Fetched emoji '{emoji}({codepoint})' with base code: {base_codepoint}")
+                            data = response.content
+                            _emoji_cache[emoji] = data
+                            return BytesIO(data)
+                    except requests.RequestException:
+                        pass
+                _failed_emojis.add(emoji)
+                return None
         
         def get_discord_emoji(self, id: int) -> None:
             """Discord emoji 不支持"""
